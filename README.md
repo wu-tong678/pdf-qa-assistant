@@ -21,9 +21,11 @@
 - Streamlit（Web 界面）
 
 **数据与模型：**
+-  MySQL + SQLAlchemy（关系型数据库，持久化文档元数据与问答历史）
 - Chroma（向量数据库，持久化存储）
 - 本地模型引擎（通过 Ollama 部署）：Qwen2.5（大语言模型） + nomic-embed-text（向量模型）
 - 云端 API 引擎（备用/切换）：智谱 GLM-4（大语言模型） + 智谱 Embedding/Rerank
+
 
 **工程化：**
 - Docker（容器化部署）
@@ -32,11 +34,25 @@
 
 ## 快速开始
 
-### 方式 1：本地运行
-
+### 方式1：本地运行
 \`\`\`bash
+# 1. 准备数据库
+# 本项目依赖 MySQL 存储数据，运行前请确保本地 MySQL 已启动，并执行以下操作：
+# 先创建数据库：
+CREATE DATABASE pdf_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+# 然后执行建表脚本（位于 database/init_db.sql）：
+mysql -u root -p pdf_qa < database/init_db.sql
+
+# 2. 配置环境变量
+# 复制 .env.example 为 .env，并填入你的 MySQL 账号密码及大模型 API Key：
+cp .env.example .env
+
+# 3. 启动服务
+# 安装依赖并启动 FastAPI 服务：
 pip install -r requirements.txt
 uvicorn app.main:app --reload
+# 启动后，访问 http://127.0.0.1:8000/docs 即可查看 API 文档。
 \`\`\`
 
 访问 `http://127.0.0.1:8000/docs` 查看 API 文档。
@@ -110,16 +126,22 @@ streamlit run app.py
 
 ## 项目亮点
 
-- **分层架构**：`app/`（FastAPI）+ `core/`（基础设施）+ `services/`（业务逻辑），Streamlit 和 FastAPI 共用同一套 service 层
-- **本地私有化部署**：支持将 LLM 与 Embedding 模型完全切换至本地 Ollama（Qwen2.5 + nomic-embed-text），实现零 API 成本、数据不出域的离线 RAG 全流程
-- **流式输出**：基于 SSE 的 `/api/chat/stream` 接口，前端可实现打字机效果
-- **容器化部署**：Dockerfile + .dockerignore，一键构建镜像
-- **可观测性**：loguru 日志系统，中间件记录每次请求的方法、路径、状态码、耗时
-- **评估体系**：v1→v2 迭代，Top-5 命中率可量化追踪
+-分层架构：app/（FastAPI）+ core/（基础设施）+ services/（业务逻辑）+ database/（数据访问），Streamlit 和 FastAPI 共用同一套 service 层
+
+-数据持久化：引入 MySQL 存储文档元数据及问答历史，实现多文档隔离管理，按 document_id 动态挂载对应 Chroma 向量库，流式输出完结后自动落库
+
+-本地私有化部署：支持将 LLM 与 Embedding 模型完全切换至本地 Ollama（Qwen2.5 + nomic-embed-text），实现零 API 成本、数据不出域的离线 RAG 全流程
+
+-流式输出：基于 SSE 的 /api/chat/stream 接口，前端可实现打字机效果
+
+-容器化部署：Dockerfile + .dockerignore，一键构建镜像
+
+-可观测性：loguru 日志系统，中间件记录每次请求的方法、路径、状态码、耗时
+
+-评估体系：v1→v2 迭代，Top-5 命中率可量化追踪
 
 ## 项目结构
 
-\`\`\`text
 pdf-qa-assistant/
 ├── app/                        # FastAPI 服务
 │   ├── main.py                 # 入口
@@ -127,6 +149,10 @@ pdf-qa-assistant/
 │   └── schemas/chat.py         # 请求/响应模型
 ├── core/
 │   └── logging.py              # loguru 日志配置
+├── database/                   # 数据库访问层
+│   ├── connection.py           # MySQL 连接池
+│   ├── repository.py           # 数据 CRUD 操作封装
+│   └── init_db.sql             # 建表 SQL 脚本
 ├── services/                   # 业务逻辑层
 │   ├── llm.py                  # LLM 初始化
 │   ├── pdf.py                  # PDF 处理
@@ -142,6 +168,6 @@ pdf-qa-assistant/
 ├── evaluate_with_rerank.py     # v1 Rerank 评估
 ├── Dockerfile                  # 容器化配置
 ├── .dockerignore
+├── .env.example                # 环境变量配置模板
 ├── requirements.txt
 └── README.md
-\`\`\`

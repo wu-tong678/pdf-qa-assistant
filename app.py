@@ -2,7 +2,7 @@ import streamlit as st
 from services.rag import ask
 from services.llm import init_llm
 from services.pdf import process_pdf
-
+from database.repository import save_qa_history, get_qa_history, clear_qa_history
 st.title("📚 PDF智能问答助手")
 
 # ==================== 界面部分 ====================
@@ -43,6 +43,8 @@ if "messages" not in st.session_state:
 if "vectorstore" not in st.session_state:
     #存储向量数据库实例
     st.session_state.vectorstore = None
+if "document_id" not in st.session_state:
+    st.session_state.document_id = None
 if "pdf_processed" not in st.session_state:
     #标记PDF是否已处理完成
     st.session_state.pdf_processed = False
@@ -54,8 +56,13 @@ if uploaded_file is not None:
         with st.spinner(f"正在处理PDF：{uploaded_file.name}..."):
             try:
                 #调用函数，分别收到向量数据库对象，文本块数量
-                vectorstore, chunk_count = process_pdf(uploaded_file.getvalue(), uploaded_file.name)
+                vectorstore, chunk_count, document_id = process_pdf(
+                    uploaded_file.getvalue(),
+                    uploaded_file.name
+                )
                 st.session_state.vectorstore = vectorstore
+                st.session_state.document_id = document_id
+                st.session_state.messages = get_qa_history(document_id)
                 st.session_state.pdf_processed = True# 标记已完成
                 st.session_state.last_file_name = uploaded_file.name# 记录文件名
                 status_placeholder.success(f"✅ 已加载PDF：{uploaded_file.name}（共{chunk_count}个文本块）")# 显示成功
@@ -80,6 +87,11 @@ if st.button("提交问题", disabled=not st.session_state.pdf_processed):
         st.success("回答：")
         #自动判断数据类型，选择合适的显示方式
         st.write(answer)
+        save_qa_history(
+            st.session_state.document_id,
+            question,
+            answer
+        )
 
         # 保存到历史记录
         st.session_state.messages.append({
@@ -105,5 +117,6 @@ if st.session_state.messages:
 # 清空历史按钮
 if st.session_state.messages:
     if st.button("清空历史记录"):
+        clear_qa_history(st.session_state.document_id)
         st.session_state.messages = []
         st.rerun()

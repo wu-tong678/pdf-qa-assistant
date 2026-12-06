@@ -6,14 +6,15 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_ollama import OllamaEmbeddings
 from langchain_chroma import Chroma
 from langchain_community.document_loaders import PyPDFLoader
+from database.repository import get_or_create_document
 
 load_dotenv()
 
-# 项目根目录（services 的上一级）
+
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHROMA_BASE = os.path.join(BASE_DIR, "chroma_uploads")
 
-# 保证存放目录存在
+
 os.makedirs(CHROMA_BASE, exist_ok=True)
 
 
@@ -41,7 +42,16 @@ def process_pdf(file_content: bytes, file_name: str):
             persist_directory=persist_dir,
             embedding_function=embeddings
         )
-        return vectorstore, vectorstore._collection.count()
+
+        chunk_count = vectorstore._collection.count()
+
+        document_id = get_or_create_document(
+            file_name,
+            file_hash,
+            chunk_count
+        )
+
+        return vectorstore, chunk_count, document_id
 
     # 2. 首次处理
     tmp_path = None
@@ -75,7 +85,15 @@ def process_pdf(file_content: bytes, file_name: str):
                     except Exception:
                         pass
 
-        return vectorstore, vectorstore._collection.count()
+        chunk_count = vectorstore._collection.count()
+
+        document_id = get_or_create_document(
+            file_name,
+            file_hash,
+            chunk_count
+        )
+
+        return vectorstore, chunk_count, document_id
 
     finally:
         if tmp_path and os.path.exists(tmp_path):
