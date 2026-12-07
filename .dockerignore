@@ -9,3 +9,4 @@ chroma_uploads/
 data/
 *.md
 test_stream.py
+.streamlit/secrets.toml
