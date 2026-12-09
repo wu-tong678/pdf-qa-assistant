@@ -60,7 +60,6 @@ cp .env.example .env
 pip install -r requirements.txt
 uvicorn app.main:app --reload
 # 启动后，访问 http://127.0.0.1:8000/docs 即可查看 API 文档。
-
 方式 2：Docker 运行
 bash
 docker build -t pdf-qa-api .
@@ -70,50 +69,40 @@ docker run -p 8000:8000 pdf-qa-api
 方式 3：Streamlit 界面
 bash
 streamlit run app.py
-
-### API 接口
-
-方法 	 路径	                 说明
-GET	   /api/ping	          连通性测试
-POST	/api/chat	           同步问答
+API 接口
+方法	路径	说明
+GET	/api/ping	连通性测试
+POST	/api/chat	同步问答
 POST	/api/chat/stream	流式问答（SSE）
-
-### 评估结果
-
+评估结果
 评估体系演进
-
 v1（19 题，单一 PDF）：初版评估，文档短、题目简单，Rerank 无提升
 
 v2（58 题，3 份 PDF，4 档难度）：重建评估集，覆盖不同类型文档和难度
 
 使用 58 道问题、3 份 PDF（Transformer 论文、GLM-4 技术报告、LangChain Agents 文档）测试检索效果（Top-5 Hit Rate）。
 
-测试集	           检索方式	                 Top-5 命中率
-v1（19 题，单一 PDF）	纯 Chroma	               73.68%
-v1（19 题，单一 PDF）	Chroma + Rerank	           73.68%
-v2（58 题，3 份 PDF）	纯 Chroma	               55.17%
-v2（58 题，3 份 PDF）	Chroma + Rerank	           67.24%
+测试集	检索方式	Top-5 命中率
+v1（19 题，单一 PDF）	纯 Chroma	73.68%
+v1（19 题，单一 PDF）	Chroma + Rerank	73.68%
+v2（58 题，3 份 PDF）	纯 Chroma	55.17%
+v2（58 题，3 份 PDF）	Chroma + Rerank	67.24%
 结论： v1 测试集区分度不足，Rerank 无提升；重建 v2 后，Rerank 将 Top-5 命中率提升 +12.07%。
 
 观察： Rerank 在 GLM-4 报告上从 65% 降到 55%，说明 Rerank 效果依赖文档结构——在相似术语密集的技术报告中，重排序可能引入噪声。
 
-#### 按 PDF 分
-
-PDF	                          纯 Chroma	          Chroma + Rerank
-attention_is_all_you_need.pdf	40.00%	           60.00%
-glm4_report.pdf	                65.00%	           55.00%
-langchain_agents.pdf	        61.11%	           88.89%
-
-#### 按难度分
-
-难度	                       纯 Chroma	Chroma + Rerank
-easy	                    58.82%	      76.47%
-cross_paragraph	            47.06%	      70.59%
-vague	                    66.67%	      60.00%
-distractor	                44.44%	      55.56%
-
-### 项目亮点
-
+按 PDF 分
+PDF	纯 Chroma	Chroma + Rerank
+attention_is_all_you_need.pdf	40.00%	60.00%
+glm4_report.pdf	65.00%	55.00%
+langchain_agents.pdf	61.11%	88.89%
+按难度分
+难度	纯 Chroma	Chroma + Rerank
+easy	58.82%	76.47%
+cross_paragraph	47.06%	70.59%
+vague	66.67%	60.00%
+distractor	44.44%	55.56%
+项目亮点
 分层架构：app/（FastAPI）+ core/（基础设施）+ services/（业务逻辑）+ database/（数据访问），Streamlit 和 FastAPI 共用同一套 service 层
 
 数据持久化：引入 MySQL 存储文档元数据及问答历史，实现多文档隔离管理，按 document_id 动态挂载对应 Chroma 向量库，流式输出完结后自动落库
@@ -132,8 +121,7 @@ distractor	                44.44%	      55.56%
 
 评估体系：v1→v2 迭代，Top-5 命中率可量化追踪
 
-### 项目结构
-
+项目结构
 text
 pdf-qa-assistant/
 ├── app/                        # FastAPI 服务
