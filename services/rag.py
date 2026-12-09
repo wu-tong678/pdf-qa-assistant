@@ -1,5 +1,7 @@
 from langchain_classic.chains import RetrievalQA
 from database.repository import save_qa_history
+from core.logging import logger
+
 def ask(vectorstore, llm, question, k=3):
     """
     检索 + 生成答案。
@@ -19,39 +21,47 @@ def ask(vectorstore, llm, question, k=3):
     )
     result = qa.invoke({"query": question})
     return result["result"], result.get("source_documents", [])
+
+
 async def ask_stream(vectorstore, llm, question, k=3, document_id=None):
     """
     流式版本：逐字返回答案。
-    用 async generator 产出 chunk。
-    新增 document_id 参数用于流结束后保存问答历史。
     """
     # 1. 检索
-    docs = vectorstore.similarity_search(question, k=k)
-    context = "\n\n".join([d.page_content for d in docs])
+    try:
+        docs = vectorstore.similarity_search(question, k=k)
+        context = "\n\n".join([d.page_content for d in docs])
+    except Exception as e:
+        logger.error(f"检索向量库失败: {e}")
+        # 检索失败直接抛出异常，让 FastAPI 的 SSE 包装器捕获并返回 event: error
+        raise e
 
     # 2. 拼 prompt
     prompt = f"""基于以下资料回答问题：
-{context}
+    {context}
 
-问题：{question}
-"""
+    问题：{question}
+    """
 
-    # 3. 新增：定义一个变量，用于在流式输出的过程中，把片段拼成完整答案
+    # 3. 变量用于收集完整答案
     full_answer = ""
 
     # 4. 流式调用 LLM
-    async for chunk in llm.astream(prompt):
-        content = chunk.content
-        if content:
-            full_answer += content  # 收集每一块内容
-            yield content           # 发送给前端（FastAPI StreamingResponse）
-
-    # 5. 新增：流式传输结束后（循环结束），把完整问答存入 MySQL
-    # 加上 document_id is not None 的判断，是为了兼容旧的测试脚本（比如 evaluate.py）
-    if document_id is not None:
-        try:
-            save_qa_history(document_id, question, full_answer)
-        except Exception as e:
-            # 使用你 core.logging 里的 logger 记录错误，避免因为数据库写入失败导致流式接口崩溃
-            import logging
-            logging.getLogger(__name__).error(f"流式问答保存数据库失败: {e}")
+    try:
+        async for chunk in llm.astream(prompt):
+            content = chunk.content
+            if content:
+                full_answer += content
+                yield content
+    except Exception as e:
+        logger.error(f"LLM 流式生成失败: {e}")
+        raise e
+    finally:
+        # 5. 【关键修改】使用 finally 确保即使客户端断开连接，也会尝试保存已生成的内容
+        if document_id is not None and full_answer:
+            try:
+                save_qa_history(document_id, question, full_answer)
+                logger.info(f"流式问答历史保存成功，document_id: {document_id}")
+            except Exception as db_err:
+                # 数据库写入失败，记录日志，但不影响已经完成的流式输出
+                logger.error(f"流式问答保存数据库失败: {db_err}")

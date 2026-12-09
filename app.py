@@ -3,6 +3,7 @@ from services.rag import ask
 from services.llm import init_llm
 from services.pdf import process_pdf
 from database.repository import save_qa_history, get_qa_history, clear_qa_history
+
 st.title("📚 PDF智能问答助手")
 
 # ==================== 界面部分 ====================
@@ -10,6 +11,10 @@ st.title("📚 PDF智能问答助手")
 # 初始化大模型
 with st.spinner("初始化模型中..."):
     llm = init_llm()
+
+# 【关键修改 1】把所有变量先定义好，清除 PyCharm 的未解析报错
+uploaded_file = None
+status_placeholder = st.empty()
 
 # 侧边栏：文件上传
 with st.sidebar:
@@ -30,52 +35,54 @@ with st.sidebar:
     4. 点击提交
     """)
 
-# 主区域：状态显示
-status_placeholder = st.empty()
-
 # 主区域：问答界面
 st.subheader("💬 提问")
 
-# 初始化历史记录
+# 初始化 session_state
 if "messages" not in st.session_state:
-    #存储历史问答记录
     st.session_state.messages = []
 if "vectorstore" not in st.session_state:
-    #存储向量数据库实例
     st.session_state.vectorstore = None
 if "document_id" not in st.session_state:
     st.session_state.document_id = None
 if "pdf_processed" not in st.session_state:
-    #标记PDF是否已处理完成
     st.session_state.pdf_processed = False
 
-# 处理PDF上传
+# 【关键修改 2】处理PDF上传逻辑，使用提前定义好的 uploaded_file
 if uploaded_file is not None:
-    #当前还没有处理过PDF或者是上传的PDF文件名和上次处理的不一样
-    if not st.session_state.pdf_processed or st.session_state.get("last_file_name") != uploaded_file.name:
+    file_content = uploaded_file.getvalue()
+    current_hash = str(hash(file_content)) # 简单哈希，用于前端的 session 比较
+
+    # 如果还没有处理，或者文件内容变了，才重新处理
+    if not st.session_state.pdf_processed or st.session_state.get("last_file_hash") != current_hash:
         with st.spinner(f"正在处理PDF：{uploaded_file.name}..."):
             try:
-                #调用函数，分别收到向量数据库对象，文本块数量
                 vectorstore, chunk_count, document_id = process_pdf(
-                    uploaded_file.getvalue(),
+                    file_content,
                     uploaded_file.name
                 )
                 st.session_state.vectorstore = vectorstore
                 st.session_state.document_id = document_id
                 st.session_state.messages = get_qa_history(document_id)
-                st.session_state.pdf_processed = True# 标记已完成
-                st.session_state.last_file_name = uploaded_file.name# 记录文件名
-                status_placeholder.success(f"✅ 已加载PDF：{uploaded_file.name}（共{chunk_count}个文本块）")# 显示成功
+                st.session_state.pdf_processed = True
+                st.session_state.last_file_hash = current_hash # 记录内容哈希
+                status_placeholder.success(f"✅ 已加载PDF：{uploaded_file.name}（共{chunk_count}个文本块）")
             except Exception as e:
-                status_placeholder.error(f"❌ 处理PDF失败：{str(e)}") # 显示失败
-                st.session_state.pdf_processed = False # 标记未完成
+                status_placeholder.error(f"❌ 处理PDF失败：{str(e)}")
+                st.session_state.pdf_processed = False
+                # 清理状态，避免残留
+                st.session_state.vectorstore = None
+                st.session_state.document_id = None
 else:
-    if st.session_state.pdf_processed:#检查之前是否处理过PDF
-        st.session_state.pdf_processed = False#把状态改回"未处理"
-        st.session_state.vectorstore = None#清空向量库
-        status_placeholder.info("📌 请上传PDF文件开始问答")#.info()显示提示消息
+    if st.session_state.pdf_processed:
+        st.session_state.pdf_processed = False
+        st.session_state.vectorstore = None
+        st.session_state.document_id = None
+        st.session_state.messages = []
+        if "last_file_hash" in st.session_state:
+            del st.session_state.last_file_hash
+        status_placeholder.info("📌 请上传PDF文件开始问答")
 
-# 输入框和按钮
 question = st.text_input("输入你的问题：", disabled=not st.session_state.pdf_processed)
 
 if st.button("提交问题", disabled=not st.session_state.pdf_processed):
@@ -85,7 +92,6 @@ if st.button("提交问题", disabled=not st.session_state.pdf_processed):
 
         # 显示回答
         st.success("回答：")
-        #自动判断数据类型，选择合适的显示方式
         st.write(answer)
         save_qa_history(
             st.session_state.document_id,

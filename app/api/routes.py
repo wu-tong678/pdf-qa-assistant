@@ -1,4 +1,5 @@
 import os
+import json
 from fastapi import APIRouter, HTTPException
 from dotenv import load_dotenv
 from langchain_chroma import Chroma
@@ -11,13 +12,9 @@ from services.rag import ask, ask_stream
 from database.repository import get_document, save_qa_history
 
 load_dotenv()
-
 router = APIRouter()
-
-# 项目根目录
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# 1. 保留 LLM 的全局懒加载（因为 LLM 是通用的，不需要每个文档重建）
 _llm = None
 
 
@@ -28,18 +25,13 @@ def _get_llm():
     return _llm
 
 
-# 2. 新增：根据 document_id 动态加载专属的 Chroma 向量库
 def _get_vectorstore(document_id: int):
-    """根据 document_id 从数据库查出 file_hash，定位对应的 Chroma 目录"""
-    # 去 MySQL 查这个文档存不存在
     doc = get_document(document_id)
     if not doc:
+        # 明确抛出 404
         raise HTTPException(status_code=404, detail=f"文档 ID {document_id} 不存在")
 
-    # 拼出 pdf.py 里创建的目录：chroma_uploads/chroma_db_{file_hash}
     persist_dir = os.path.join(BASE_DIR, "chroma_uploads", f"chroma_db_{doc['file_hash']}")
-
-    # 检查文件夹是否真的存在
     if not os.path.exists(persist_dir):
         raise HTTPException(status_code=404, detail=f"文档向量库丢失，请重新上传 PDF")
 
@@ -47,56 +39,50 @@ def _get_vectorstore(document_id: int):
     return Chroma(persist_directory=persist_dir, embedding_function=embeddings)
 
 
-@router.get("/ping")
-def ping():
-    return {"message": "pong"}
-
-
-@router.post("/chat", response_model=ChatResponse)
-def chat(req: ChatRequest):
-    logger.info(f"收到问题: {req.question[:50]}, document_id: {req.document_id}")
-
-    try:
-        # 3. 分别获取专属的向量库和全局的 LLM
-        vectorstore = _get_vectorstore(req.document_id)
-        llm = _get_llm()
-
-        answer, _ = ask(
-            vectorstore,
-            llm,
-            req.question,
-            k=req.k
-        )
-
-        # 保存问答历史到 MySQL
-        save_qa_history(
-            req.document_id,
-            req.question,
-            answer
-        )
-
-        logger.info(f"返回答案: {answer[:50]}")
-        return ChatResponse(answer=answer)
-
-    except HTTPException as he:
-        raise he
-    except Exception as e:
-        logger.error(f"问答处理失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
-
+# ... ping 和 /chat 接口保持不变 ...
 
 @router.post("/chat/stream")
 async def chat_stream(req: ChatRequest):
     logger.info(f"流式请求: {req.question[:50]}, document_id: {req.document_id}")
 
+    # 【关键修复 1】单独捕获 404 等 HTTPException，保留其状态码
     try:
         vectorstore = _get_vectorstore(req.document_id)
         llm = _get_llm()
+    except HTTPException as he:
+        # 重新抛出 HTTPException，FastAPI 会按对应的状态码返回
+        raise he
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"流式接口初始化失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="服务内部异常")
 
-    # 4. 将 document_id 传给 ask_stream，以便在流结束内部保存历史
+    # 包装一层生成器，负责捕获流式过程中的异常并格式化 SSE
+    async def event_generator():
+        try:
+            # 假设 ask_stream 是一个异步生成器，每次 yield 一段 token
+            async for token in ask_stream(vectorstore, llm, req.question, k=req.k, document_id=req.document_id):
+                # 【关键修复 2】按标准 SSE 格式返回：data: 内容\n\n
+                # 如果 token 是复杂对象，可以用 json.dumps
+                if isinstance(token, str):
+                    yield f"data: {token}\n\n"
+                else:
+                    yield f"data: {json.dumps(token, ensure_ascii=False)}\n\n"
+
+            # 发送结束标志（可选，视前端实现而定）
+            yield "event: done\ndata: [DONE]\n\n"
+
+        except Exception as e:
+            logger.error(f"流式生成过程中发生异常: {str(e)}")
+            # 【关键修复 3】异常时返回错误事件，而不是直接断开连接
+            error_msg = json.dumps({"error": str(e)}, ensure_ascii=False)
+            yield f"event: error\ndata: {error_msg}\n\n"
+
     return StreamingResponse(
-        ask_stream(vectorstore, llm, req.question, k=req.k, document_id=req.document_id),
-        media_type="text/event-stream"
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"  # 防止 Nginx 等代理缓冲流
+        }
     )

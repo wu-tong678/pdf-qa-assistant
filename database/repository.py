@@ -1,7 +1,6 @@
-
 from sqlalchemy import text
-
 from database.connection import engine
+from sqlalchemy.exc import IntegrityError
 
 
 def get_document_by_hash(file_hash: str):
@@ -37,12 +36,41 @@ def create_document(file_name: str, file_hash: str, chunk_count: int) -> int:
 
 
 def get_or_create_document(file_name: str, file_hash: str, chunk_count: int) -> int:
-    """同一 PDF 已存在时复用原 document_id，否则创建新记录。"""
+    """同一 PDF 已存在时复用原 document_id，否则创建新记录。处理并发冲突。"""
     document = get_document_by_hash(file_hash)
     if document:
         return document["id"]
-    return create_document(file_name, file_hash, chunk_count)
 
+    try:
+        return create_document(file_name, file_hash, chunk_count)
+    except IntegrityError:
+        # 发生并发冲突（别人刚刚插入了相同 hash），回滚并重新查询
+        document = get_document_by_hash(file_hash)
+        if document:
+            return document["id"]
+        raise  # 如果依然查不到，说明是其他完整性错误，抛出异常
+
+
+def update_document_chunk_count(document_id: int, chunk_count: int):
+    """更新文档的 chunk 数量（用于补齐或修正）。"""
+    with engine.begin() as conn:
+        conn.execute(
+            text("""
+                UPDATE documents
+                SET chunk_count = :chunk_count
+                WHERE id = :document_id
+            """),
+            {"document_id": document_id, "chunk_count": chunk_count}
+        )
+
+
+def delete_document(document_id: int):
+    """删除文档记录（备用，用于处理失败后的清理）。"""
+    with engine.begin() as conn:
+        conn.execute(
+            text("DELETE FROM documents WHERE id = :document_id"),
+            {"document_id": document_id}
+        )
 
 def get_document(document_id: int):
     """根据 document_id 查询文档。"""
