@@ -42,8 +42,11 @@
    ```bash
    ollama pull qwen2.5
    ollama pull nomic-embed-text
-方式1：本地运行
-bash
+   ```
+
+### 方式1：本地运行
+
+```bash
 # 1. 准备数据库
 # 创建数据库：
 CREATE DATABASE pdf_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -60,69 +63,82 @@ cp .env.example .env
 pip install -r requirements.txt
 uvicorn app.main:app --reload
 # 启动后，访问 http://127.0.0.1:8000/docs 即可查看 API 文档。
-方式 2：Docker 运行
-bash
+```
+
+### 方式 2：Docker 运行
+
+```bash
 docker build -t pdf-qa-api .
 docker run -p 8000:8000 pdf-qa-api
-(注：Docker 运行需要宿主机已运行 Ollama，或者通过环境变量配置外部 Ollama 地址)
+```
+*(注：Docker 运行需要宿主机已运行 Ollama，或者通过环境变量配置外部 Ollama 地址)*
 
-方式 3：Streamlit 界面
-bash
+### 方式 3：Streamlit 界面
+
+```bash
 streamlit run app.py
-API 接口
-方法	路径	说明
-GET	/api/ping	连通性测试
-POST	/api/chat	同步问答
-POST	/api/chat/stream	流式问答（SSE）
-评估结果
-评估体系演进
-v1（19 题，单一 PDF）：初版评估，文档短、题目简单，Rerank 无提升
+```
 
-v2（58 题，3 份 PDF，4 档难度）：重建评估集，覆盖不同类型文档和难度
+## API 接口
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/ping` | 连通性测试 |
+| POST | `/api/chat` | 同步问答 |
+| POST | `/api/chat/stream` | 流式问答（SSE） |
+
+## 评估结果
+
+### 评估体系演进
+
+- **v1（19 题，单一 PDF）**：初版评估，文档短、题目简单，Rerank 无提升
+- **v2（58 题，3 份 PDF，4 档难度）**：重建评估集，覆盖不同类型文档和难度
 
 使用 58 道问题、3 份 PDF（Transformer 论文、GLM-4 技术报告、LangChain Agents 文档）测试检索效果（Top-5 Hit Rate）。
 
-测试集	检索方式	Top-5 命中率
-v1（19 题，单一 PDF）	纯 Chroma	73.68%
-v1（19 题，单一 PDF）	Chroma + Rerank	73.68%
-v2（58 题，3 份 PDF）	纯 Chroma	55.17%
-v2（58 题，3 份 PDF）	Chroma + Rerank	67.24%
-结论： v1 测试集区分度不足，Rerank 无提升；重建 v2 后，Rerank 将 Top-5 命中率提升 +12.07%。
+| 测试集 | 检索方式 | Top-5 命中率 |
+|--------|----------|--------------|
+| v1（19 题，单一 PDF） | 纯 Chroma | 73.68% |
+| v1（19 题，单一 PDF） | Chroma + Rerank | 73.68% |
+| **v2（58 题，3 份 PDF）** | **纯 Chroma** | **55.17%** |
+| **v2（58 题，3 份 PDF）** | **Chroma + Rerank** | **67.24%** |
 
-观察： Rerank 在 GLM-4 报告上从 65% 降到 55%，说明 Rerank 效果依赖文档结构——在相似术语密集的技术报告中，重排序可能引入噪声。
+**结论：** v1 测试集区分度不足，Rerank 无提升；重建 v2 后，Rerank 将 Top-5 命中率提升 **+12.07%**。
 
-按 PDF 分
-PDF	纯 Chroma	Chroma + Rerank
-attention_is_all_you_need.pdf	40.00%	60.00%
-glm4_report.pdf	65.00%	55.00%
-langchain_agents.pdf	61.11%	88.89%
-按难度分
-难度	纯 Chroma	Chroma + Rerank
-easy	58.82%	76.47%
-cross_paragraph	47.06%	70.59%
-vague	66.67%	60.00%
-distractor	44.44%	55.56%
-项目亮点
-分层架构：app/（FastAPI）+ core/（基础设施）+ services/（业务逻辑）+ database/（数据访问），Streamlit 和 FastAPI 共用同一套 service 层
+**观察：** Rerank 在 GLM-4 报告上从 65% 降到 55%，说明 Rerank 效果依赖文档结构——在相似术语密集的技术报告中，重排序可能引入噪声。
 
-数据持久化：引入 MySQL 存储文档元数据及问答历史，实现多文档隔离管理，按 document_id 动态挂载对应 Chroma 向量库，流式输出完结后自动落库
+### 按 PDF 分
 
-本地私有化部署：支持将 LLM 与 Embedding 模型完全切换至本地 Ollama（Qwen2.5 + nomic-embed-text），实现零 API 成本、数据不出域的离线 RAG 全流程
+| PDF | 纯 Chroma | Chroma + Rerank |
+|-----|-----------|-----------------|
+| attention_is_all_you_need.pdf | 40.00% | 60.00% |
+| glm4_report.pdf | 65.00% | 55.00% |
+| langchain_agents.pdf | 61.11% | 88.89% |
 
-流式输出：基于 SSE 的 /api/chat/stream 接口，前端可实现打字机效果
+### 按难度分
 
-安全去重：基于文件内容 MD5 实现文档去重，确保同名不同内容的 PDF 独立存储
+| 难度 | 纯 Chroma | Chroma + Rerank |
+|------|-----------|-----------------|
+| easy | 58.82% | 76.47% |
+| cross_paragraph | 47.06% | 70.59% |
+| vague | 66.67% | 60.00% |
+| distractor | 44.44% | 55.56% |
 
-异常处理：针对向量化失败、流式传输中断等情况提供完善的容错与清理机制
+## 项目亮点
 
-容器化部署：Dockerfile + .dockerignore，一键构建镜像
+- **分层架构**：app/（FastAPI）+ core/（基础设施）+ services/（业务逻辑）+ database/（数据访问），Streamlit 和 FastAPI 共用同一套 service 层
+- **数据持久化**：引入 MySQL 存储文档元数据及问答历史，实现多文档隔离管理，按 document_id 动态挂载对应 Chroma 向量库，流式输出完结后自动落库
+- **本地私有化部署**：支持将 LLM 与 Embedding 模型完全切换至本地 Ollama（Qwen2.5 + nomic-embed-text），实现零 API 成本、数据不出域的离线 RAG 全流程
+- **流式输出**：基于 SSE 的 /api/chat/stream 接口，前端可实现打字机效果
+- **安全去重**：基于文件内容 MD5 实现文档去重，确保同名不同内容的 PDF 独立存储
+- **异常处理**：针对向量化失败、流式传输中断等情况提供完善的容错与清理机制
+- **容器化部署**：Dockerfile + .dockerignore，一键构建镜像
+- **可观测性**：loguru 日志系统，中间件记录每次请求的方法、路径、状态码、耗时
+- **评估体系**：v1→v2 迭代，Top-5 命中率可量化追踪
 
-可观测性：loguru 日志系统，中间件记录每次请求的方法、路径、状态码、耗时
+## 项目结构
 
-评估体系：v1→v2 迭代，Top-5 命中率可量化追踪
-
-项目结构
-text
+```text
 pdf-qa-assistant/
 ├── app/                        # FastAPI 服务
 │   ├── main.py                 # 入口
@@ -152,3 +168,4 @@ pdf-qa-assistant/
 ├── .env.example                # 环境变量配置模板
 ├── requirements.txt
 └── README.md
+```
